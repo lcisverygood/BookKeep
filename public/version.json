@@ -2,7 +2,7 @@
   "version": "1.2.0",
   "androidVersion": "1.2.0",
   "windowsVersion": "1.0.0",
-  "note": "语音记账已打通：按住说话自动转文字并识别金额/分类；优化麦克风权限、底部语音按钮、顶部状态栏避让；设置页可查看版本并检查更新。",
+  "note": "全新 Apple HIG 风格界面：语义色与深色模式、更大字号与触控目标、iOS 分组卡片与分段控件；设置里可自由切换浅色/深色/跟随系统；语音记账、编辑账目、多端同步保持可用。",
   "androidUrl": "https://uninterested-quail-d3c464e91c55c-1333907607.tcloudbaseapp.com/downloads/家庭账本.apk",
   "windowsUrl": "https://uninterested-quail-d3c464e91c55c-1333907607.tcloudbaseapp.com/downloads/家庭账本安装包.exe"
 }

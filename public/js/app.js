@@ -37,6 +37,28 @@ const monthKey = (date) => String(date).slice(0, 7);
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const sumKind = (arr, kind) => arr.filter((t) => t.kind === kind).reduce((a, t) => a + t.amountCents, 0);
 
+/* ---------- 主题（浅色 / 深色 / 跟随系统） ---------- */
+const THEMES = ['light', 'dark', 'auto'];
+function getTheme() {
+  let t = 'auto';
+  try { t = localStorage.getItem('ledger.theme') || 'auto'; } catch (e) {}
+  return THEMES.includes(t) ? t : 'auto';
+}
+function themeIsDark() {
+  const t = getTheme();
+  return t === 'dark' || (t === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+function syncThemeColor() {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', themeIsDark() ? '#000000' : '#f2f2f7');
+}
+function applyTheme(mode) {
+  const t = THEMES.includes(mode) ? mode : 'auto';
+  try { localStorage.setItem('ledger.theme', t); } catch (e) {}
+  document.documentElement.setAttribute('data-theme', t);
+  syncThemeColor();
+}
+
 function toast(msg) {
   const el = $('#toast');
   el.textContent = msg;
@@ -667,6 +689,17 @@ function renderSettings() {
     </section>
 
     <section class="card settings-group">
+      <h2 class="card-title">外观</h2>
+      <div class="field-label" style="margin-top:0">主题模式</div>
+      <div class="theme-switch" id="themeSwitch">
+        <button type="button" data-theme="light" class="${getTheme() === 'light' ? 'active' : ''}">浅色</button>
+        <button type="button" data-theme="dark" class="${getTheme() === 'dark' ? 'active' : ''}">深色</button>
+        <button type="button" data-theme="auto" class="${getTheme() === 'auto' ? 'active' : ''}">跟随系统</button>
+      </div>
+      <div class="theme-hint">选择后会记住，下次打开自动应用。「跟随系统」会按手机或电脑的外观设置自动切换。</div>
+    </section>
+
+    <section class="card settings-group">
       <h2 class="card-title">数据管理</h2>
       <div class="info-box">建议每月导出一次 CSV 留底。即使云端出问题，本地数据也不会丢。</div>
       <div class="settings-actions">
@@ -691,6 +724,13 @@ function renderSettings() {
 }
 
 function bindSettings() {
+  $$('#themeSwitch button').forEach((b) => {
+    b.onclick = () => {
+      applyTheme(b.dataset.theme);
+      $$('#themeSwitch button').forEach((x) => x.classList.toggle('active', x === b));
+      toast('外观已切换');
+    };
+  });
   $('#saveSettings').onclick = async () => {
     const membersRaw = $('#setMembers').value.trim() || '爸爸,妈妈';
     localStorage.setItem('ledger.members', membersRaw);
@@ -828,8 +868,15 @@ async function init() {
     });
   }
 
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => { if (getTheme() === 'auto') syncThemeColor(); };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  }
+
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js?v=20261210b').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=20261210d').then((reg) => {
       if (reg) reg.update();
     }).catch(() => {});
   }
