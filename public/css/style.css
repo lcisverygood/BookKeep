@@ -147,6 +147,12 @@ button { cursor: pointer; }
   border: 1px solid var(--line); background: #fff; color: var(--ink-2);
   padding: 9px 14px; border-radius: 9px; font-size: 13px;
 }
+/* 弹层次要按钮：与 primary-btn 同尺寸/圆角/字号，浅灰实心，主次分明 */
+.cancel-btn {
+  padding: 13px; border: 0; border-radius: 11px;
+  background: #ece8df; color: var(--ink-2); font-size: 15px; font-weight: 650;
+}
+.cancel-btn:active { transform: translateY(1px); }
 .danger-btn { border: 1px solid #e7c3bb; background: #fff8f6; color: var(--expense); }
 
 .stat-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
@@ -187,8 +193,11 @@ button { cursor: pointer; }
 .tx-amount { font-weight: 650; white-space: nowrap; }
 .tx-amount.expense { color: var(--expense); }
 .tx-amount.income { color: var(--income); }
-.void-btn { border: 0; background: transparent; color: var(--ink-3); font-size: 11px; padding: 4px 6px; }
+.tx-ops { display: flex; flex-direction: column; gap: 2px; flex: 0 0 auto; }
+.void-btn, .edit-btn { border: 0; background: transparent; color: var(--ink-3); font-size: 11px; padding: 3px 6px; line-height: 1.2; }
 .void-btn:hover { color: var(--expense); }
+.edit-btn { color: var(--accent); }
+.edit-btn:hover { text-decoration: underline; }
 
 /* ---------- 统计 ---------- */
 .summary-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 18px; }
@@ -321,5 +330,20 @@ button { cursor: pointer; }
   font-size: 14px; color: var(--ink); background: var(--bg, #f6f4ef);
   border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; line-height: 1.6;
 }
-.modal-actions { display: flex; gap: 10px; margin-top: 18px; }
-.modal-actions .primary-btn, .modal-actions .ghost-btn { flex: 1; }
+.modal-actions { display: flex; gap: 10px; margin-top: 18px; align-items: stretch; }
+.modal-actions .primary-btn, .modal-actions .ghost-btn, .modal-actions .cancel-btn { flex: 1; }
+/* primary/ghost 自带的外边距在弹层里清掉，保证两个按钮顶部对齐 */
+.modal-actions .primary-btn { margin-top: 0; }
+
+/* ---------- 确认弹窗（作废 / 清空等，替代丑陋的浏览器原生 confirm） ---------- */
+.confirm-card { max-width: 360px; text-align: center; padding: 26px 22px 22px; }
+.confirm-icon {
+  width: 46px; height: 46px; margin: 0 auto 14px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 24px; font-weight: 700;
+  background: var(--accent-soft); color: var(--accent);
+}
+.confirm-icon.danger { background: var(--expense-soft); color: var(--expense); }
+.confirm-card .modal-title { margin-bottom: 8px; }
+.confirm-card .modal-sub { white-space: pre-line; margin-bottom: 4px; text-align: center; }
+/* 危险操作的实心按钮，与取消按钮保持同规格 */
+.primary-btn.danger-solid { background: var(--expense); color: #fff; }

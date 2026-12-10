@@ -188,6 +188,27 @@ function showVoiceModal(html) {
   return overlay;
 }
 
+/* 自建确认弹窗：替代浏览器原生 confirm，样式与其它弹层统一。
+ * 返回 Promise<boolean>，点确定 resolve(true)，点取消/遮罩 resolve(false)。 */
+function showConfirm({ title, message, confirmText = '确定', danger = false }) {
+  return new Promise((resolve) => {
+    const overlay = showVoiceModal(`
+      <div class="modal-card confirm-card">
+        <div class="confirm-icon ${danger ? 'danger' : ''}">${danger ? '!' : '?'}</div>
+        <div class="modal-title">${esc(title)}</div>
+        <div class="modal-sub">${esc(message)}</div>
+        <div class="modal-actions">
+          <button type="button" id="cfCancel" class="cancel-btn">取消</button>
+          <button type="button" id="cfOk" class="primary-btn ${danger ? 'danger-solid' : ''}">${esc(confirmText)}</button>
+        </div>
+      </div>`);
+    const done = (val) => { closeVoiceModal(); resolve(val); };
+    overlay.querySelector('#cfCancel').onclick = () => done(false);
+    overlay.querySelector('#cfOk').onclick = () => done(true);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) done(false); });
+  });
+}
+
 function draftForm(draft) {
   const isIncome = draft.kind === 'income';
   const cats = isIncome ? INCOME_CATS : EXPENSE_CATS;
@@ -214,7 +235,7 @@ function draftForm(draft) {
         <div><div class="field-label">记账人</div><select id="vMember" class="input">${memberList.map((m) => `<option value="${esc(m)}" ${m === (localStorage.getItem('ledger.member') || memberList[0]) ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
       </div>
       <div class="modal-actions">
-        <button type="button" id="vCancel" class="ghost-btn">取消</button>
+        <button type="button" id="vCancel" class="cancel-btn">取消</button>
         <button type="button" id="vSave" class="primary-btn">确认保存</button>
       </div>
     </div>`;
@@ -237,7 +258,7 @@ function showVoiceFallback(msg) {
       <div class="voice-heard">例如：买菜花了12元 / 今天下馆子200元 / 发工资8000</div>
       <input id="vText" class="input" type="text" maxlength="80" placeholder="直接输入一句话">
       <div class="modal-actions">
-        <button type="button" id="vCancel" class="ghost-btn">取消</button>
+        <button type="button" id="vCancel" class="cancel-btn">取消</button>
         <button type="button" id="vParse" class="primary-btn">识别并继续</button>
       </div>
     </div>`);
@@ -383,7 +404,10 @@ function renderRecords() {
               <div class="tx-meta">${esc(t.memberId)} · ${esc(t.category)}</div>
             </div>
             <div class="tx-amount ${t.kind}">${t.kind === 'income' ? '+' : '−'}¥${money(t.amountCents)}</div>
-            <button class="void-btn" data-void="${esc(t.eventId)}">作废</button>
+            <div class="tx-ops">
+              <button class="edit-btn" data-edit="${esc(t.rootId || t.eventId)}">编辑</button>
+              <button class="void-btn" data-void="${esc(t.rootId || t.eventId)}">作废</button>
+            </div>
           </div>`).join('')}
         </div>`;
       }).join('') : '<div class="empty">这个筛选条件下没有账目</div>'}
@@ -396,11 +420,17 @@ function bindRecords() {
   $('#fKind').onchange = (e) => { filterKind = e.target.value; render(); };
   $$('[data-void]').forEach((b) => {
     b.onclick = async () => {
-      const t = transactions.find((x) => x.eventId === b.dataset.void);
+      const t = transactions.find((x) => (x.rootId || x.eventId) === b.dataset.void);
       if (!t) return;
-      if (!confirm(`确定作废这笔账吗？\n${t.occurredAt} ${t.category} ¥${money(t.amountCents)}\n\n作废不会删除原记录，只是不再计入统计。`)) return;
+      const ok = await showConfirm({
+        title: '作废这笔账',
+        message: `${t.occurredAt}　${t.category}　¥${money(t.amountCents)}\n\n作废不会删除原记录，只是不再计入统计。`,
+        confirmText: '作废',
+        danger: true,
+      });
+      if (!ok) return;
       await appendEvent({
-        op: 'void', refId: t.eventId, kind: t.kind, amount: t.amountCents / 100,
+        op: 'void', refId: t.rootId || t.eventId, kind: t.kind, amount: t.amountCents / 100,
         category: t.category, note: t.note, occurredAt: t.occurredAt, memberId: t.memberId,
       });
       toast('已作废');
@@ -409,6 +439,92 @@ function bindRecords() {
       if (isConfigured()) { await syncNow(); updateSyncChip(); }
     };
   });
+  $$('[data-edit]').forEach((b) => {
+    b.onclick = () => {
+      const t = transactions.find((x) => (x.rootId || x.eventId) === b.dataset.edit);
+      if (t) showEditForm(t);
+    };
+  });
+}
+
+/* ---------- 编辑账目：追加一个新版本事件，不改旧记录 ---------- */
+function showEditForm(t) {
+  const isIncome = t.kind === 'income';
+  const cats = isIncome ? INCOME_CATS : EXPENSE_CATS;
+  const cat = cats.includes(t.category) ? t.category : cats[cats.length - 1];
+  const memberOpts = memberList.map((m) => `<option value="${esc(m)}" ${m === t.memberId ? 'selected' : ''}>${esc(m)}</option>`).join('');
+  const overlay = showVoiceModal(`
+    <div class="modal-card">
+      <div class="modal-title">修改这笔账</div>
+      <div class="modal-sub">改完会同步给家里其他人，以最后修改为准</div>
+      <div class="kind-switch" style="margin-bottom:10px">
+        <button type="button" data-e-kind="expense" class="${!isIncome ? 'active' : ''}">支出</button>
+        <button type="button" data-e-kind="income" class="${isIncome ? 'active' : ''}">收入</button>
+      </div>
+      <div class="field-label">金额（元）</div>
+      <input id="eAmount" class="input" type="number" inputmode="decimal" min="0" step="0.01" value="${(t.amountCents / 100).toFixed(2)}">
+      <div class="field-label">分类</div>
+      <div class="cat-grid" id="eCats">
+        ${cats.map((c) => `<button type="button" class="cat ${c === cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+      </div>
+      <div class="field-label">备注</div>
+      <input id="eNote" class="input" type="text" maxlength="60" value="${esc(t.note)}">
+      <div class="form-row">
+        <div><div class="field-label">日期</div><input id="eDate" class="input" type="date" value="${esc(t.occurredAt)}"></div>
+        <div><div class="field-label">记账人</div><select id="eMember" class="input">${memberOpts}</select></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="eCancel" class="cancel-btn">取消</button>
+        <button type="button" id="eSave" class="primary-btn">保存修改</button>
+      </div>
+    </div>`);
+
+  let kind = t.kind;
+  let chosenCat = cat;
+  overlay.querySelector('#eCancel').onclick = closeVoiceModal;
+  overlay.querySelectorAll('[data-e-kind]').forEach((b) => {
+    b.onclick = () => {
+      kind = b.dataset.eKind;
+      const list = kind === 'income' ? INCOME_CATS : EXPENSE_CATS;
+      chosenCat = list[list.length - 1];
+      const grid = overlay.querySelector('#eCats');
+      grid.innerHTML = list.map((c) => `<button type="button" class="cat ${c === chosenCat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('');
+      overlay.querySelectorAll('[data-e-kind]').forEach((x) => x.classList.toggle('active', x === b));
+      bindCats();
+    };
+  });
+  function bindCats() {
+    overlay.querySelectorAll('#eCats .cat').forEach((b) => {
+      b.onclick = () => { chosenCat = b.dataset.cat; overlay.querySelectorAll('#eCats .cat').forEach((x) => x.classList.toggle('active', x === b)); };
+    });
+  }
+  bindCats();
+
+  overlay.querySelector('#eSave').onclick = async () => {
+    const amount = Number(overlay.querySelector('#eAmount').value);
+    if (!amount || amount <= 0) { toast('金额不对'); return; }
+    const member = overlay.querySelector('#eMember').value;
+    // 关键：refId 指向 rootId，形成新版本；旧版本仍留在日志里可追溯
+    await appendEvent({
+      op: 'add',
+      refId: t.rootId || t.eventId,
+      kind,
+      amount,
+      category: chosenCat,
+      note: overlay.querySelector('#eNote').value.trim(),
+      occurredAt: overlay.querySelector('#eDate').value || todayStr(),
+      memberId: member,
+    });
+    closeVoiceModal();
+    toast('已修改');
+    await loadData();
+    render();
+    if (isConfigured()) {
+      const r = await syncNow();
+      updateSyncChip(r);
+      if (r.state === 'ok') { toast('已修改并同步'); await loadData(); render(); }
+    }
+  };
 }
 
 /* ---------- 统计 ---------- */
@@ -606,7 +722,13 @@ function bindSettings() {
     toast('已导出');
   };
   $('#clearLocal').onclick = async () => {
-    if (!confirm('清空本机所有账目？此操作不可恢复，云端数据不受影响。')) return;
+    const ok = await showConfirm({
+      title: '清空本机数据',
+      message: '本机所有账目将被清除，此操作不可恢复。云端数据不受影响，重新同步可恢复。',
+      confirmText: '确认清空',
+      danger: true,
+    });
+    if (!ok) return;
     await store.clearEvents();
     await store.set('cursor', 0);
     toast('本机数据已清空');
@@ -707,7 +829,9 @@ async function init() {
   }
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=20261210b').then((reg) => {
+      if (reg) reg.update();
+    }).catch(() => {});
   }
 
   checkUpdate();

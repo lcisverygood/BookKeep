@@ -164,22 +164,48 @@ export async function pendingEvents() {
   return all.filter((e) => !e.synced);
 }
 
-/** 把原始事件日志化简为"当前有效账目"：void 掉的不显示，同一 eventId 只保留本地最新一份 */
+/**
+ * 把原始事件日志化简为"当前有效账目"。
+ *
+ * 账目用 rootId 标识（首次 add 的 eventId，永不变）。
+ * 编辑 = 追加一条 op='add' 且 refId=rootId 的新版本事件，不覆盖旧记录。
+ * 作废 = 追加 op='void' 且 refId=rootId，作废整条账目的所有版本。
+ *
+ * 并发安全：同一 rootId 的多个版本，用完全确定的比较规则选出唯一"当前版本"——
+ * 先比 clientTs（谁最后改），再比 deviceId、eventId 兜底。所有设备对同一批事件
+ * 算出的结果必然一致，因此两人同时编辑会收敛到同一版本，不会各显示各的、也不会变两条账。
+ * 这是 LWW（last-write-wins）语义：后编辑的覆盖先编辑的，但历史版本仍留在事件日志里可追溯。
+ */
 export function reduceToTransactions(events) {
   const voided = new Set();
   for (const e of events) if (e.op === 'void' && e.refId) voided.add(e.refId);
 
-  const byId = new Map();
-  const sorted = [...events].sort(
-    (a, b) =>
-      a.occurredAt.localeCompare(b.occurredAt) ||
-      a.clientTs - b.clientTs ||
-      String(a.deviceId).localeCompare(String(b.deviceId)) ||
-      a.localSeq - b.localSeq
-  );
-  for (const e of sorted) if (e.op === 'add') byId.set(e.eventId, e);
+  // rootId：编辑版本事件用 refId 指回根；原始账目用自身 eventId
+  const groups = new Map();
+  for (const e of events) {
+    if (e.op !== 'add') continue;
+    const rootId = e.refId || e.eventId;
+    const cur = groups.get(rootId);
+    if (!cur || isNewerVersion(e, cur)) groups.set(rootId, e);
+  }
 
-  return [...byId.values()]
-    .filter((e) => !voided.has(e.eventId))
-    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.clientTs - a.clientTs);
+  const result = [];
+  for (const [rootId, e] of groups) {
+    if (voided.has(rootId)) continue;
+    result.push({ ...e, rootId });
+  }
+  result.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.clientTs - a.clientTs);
+  return result;
+}
+
+/** 确定的版本新旧比较：a 是否应作为当前版本覆盖 b */
+function isNewerVersion(a, b) {
+  const ta = Number(a.clientTs) || 0;
+  const tb = Number(b.clientTs) || 0;
+  if (ta !== tb) return ta > tb;
+  const da = String(a.deviceId || ''), db = String(b.deviceId || '');
+  if (da !== db) return da > db;
+  const ea = String(a.eventId || ''), eb = String(b.eventId || '');
+  if (ea !== eb) return ea > eb;
+  return (Number(a.localSeq) || 0) > (Number(b.localSeq) || 0);
 }

@@ -77,7 +77,8 @@ function validateEvent(raw) {
 
   return {
     eventId, deviceId, memberId: memberId || '未指定', op,
-    refId: op === 'void' ? clean(raw.refId, 80) : null,
+    // refId：void 作废目标；add 且带 refId 表示"编辑版本"，指向被编辑账目的 rootId
+    refId: clean(raw.refId, 80) || null,
     kind, amountCents: amount, category, note: clean(raw.note, 140),
     occurredAt, localSeq, clientTs,
   };
@@ -158,8 +159,26 @@ async function exportCsv(res) {
     if (rows.length < 1000) break;
     since = rows[rows.length - 1].seq;
   }
+  // 与前端 reduceToTransactions 一致的归约：按 rootId 分组取最新版本，作废整条链
   const voided = new Set(all.filter((e) => e.op === 'void').map((e) => e.ref_id));
-  const active = all.filter((e) => e.op === 'add' && !voided.has(e.event_id));
+  const isNewer = (a, b) => {
+    const ta = Number(a.client_ts) || 0, tb = Number(b.client_ts) || 0;
+    if (ta !== tb) return ta > tb;
+    const da = String(a.device_id || ''), db = String(b.device_id || '');
+    if (da !== db) return da > db;
+    const ea = String(a.event_id || ''), eb = String(b.event_id || '');
+    if (ea !== eb) return ea > eb;
+    return (Number(a.local_seq) || 0) > (Number(b.local_seq) || 0);
+  };
+  const groups = new Map();
+  for (const e of all) {
+    if (e.op !== 'add') continue;
+    const rootId = e.ref_id || e.event_id;
+    const cur = groups.get(rootId);
+    if (!cur || isNewer(e, cur)) groups.set(rootId, e);
+  }
+  const active = [];
+  for (const [rootId, e] of groups) if (!voided.has(rootId)) active.push(e);
   active.sort((a, b) => String(a.occurred_at).localeCompare(b.occurred_at) || a.seq - b.seq);
 
   const cell = (v) => {
