@@ -1,0 +1,10 @@
+{
+  "name": "family-ledger-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "家庭账本 HTTP 云函数（CloudBase）",
+  "main": "index.js",
+  "dependencies": {
+    "@cloudbase/node-sdk": "^4.0.0"
+  }
+}

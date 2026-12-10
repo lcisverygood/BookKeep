@@ -1,0 +1,14 @@
+{
+  "appId": "com.family.ledger",
+  "appName": "家庭账本",
+  "webDir": "public",
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": false
+  },
+  "server": {
+    "url": "https://uninterested-quail-d3c464e91c55c-1333907607.tcloudbaseapp.com/",
+    "androidScheme": "https"
+  },
+  "plugins": {}
+}

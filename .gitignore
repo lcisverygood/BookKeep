@@ -1,0 +1,23 @@
+node_modules/
+.wrangler/
+.env
+.env.local
+backups/*
+!backups/.gitkeep
+*.log
+cloudbaserc.json
+android/keystore.properties
+android/local.properties
+*.jks
+*.keystore
+
+# 构建产物与安装包（安装包已部署到 CloudBase 静态托管，不入库）
+dist-electron/
+build/
+app/build/
+*.apk
+*.exe
+public/downloads/
+
+# WorkBuddy 项目数据
+.workbuddy/

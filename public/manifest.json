@@ -1,0 +1,17 @@
+{
+  "name": "家庭账本",
+  "short_name": "账本",
+  "description": "家庭多端同步记账本",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f6f4ef",
+  "theme_color": "#f6f4ef",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

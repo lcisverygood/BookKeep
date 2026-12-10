@@ -1,0 +1,19 @@
+name = "family-ledger"
+main = "src/worker.js"
+compatibility_date = "2026-12-09"
+
+[vars]
+# 家庭访问码：部署后可改成自己的，例如 "我家账本2026"
+FAMILY_CODE = "jiabenzb2026"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+# 让 /api/* 走 Worker，其余走静态资源
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "family-ledger"
+# 部署时替换成 `npx wrangler d1 create family-ledger` 返回的 database_id
+database_id = "656ab988-df75-44b4-886a-7d6ccf39a4e5"
