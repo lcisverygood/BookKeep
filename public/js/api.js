@@ -10,6 +10,11 @@ let lastResult = { state: 'idle', message: '' };
 
 export const syncState = () => lastResult;
 
+/** 供语音等模块复用当前生效的服务地址与家庭码 */
+export function getApiConfig() {
+  return { base: baseUrl(), code: code() };
+}
+
 function baseUrl() {
   const saved = (location.protocol === 'http:' || location.protocol === 'https:')
     ? localStorage.getItem('ledger.apiBase')

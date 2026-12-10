@@ -17,12 +17,16 @@ const app = tcb.init({
   accessKey: API_KEY,
 });
 const db = app.rdb();
+const voice = require('./voice');
 
 const FAMILY_CODE = process.env.FAMILY_CODE || 'jiabenzb2026';
 const PORT = 9000;
 
+// 注意：CloudBase 网关会自动注入 Access-Control-Allow-Origin（回显请求的 Origin）。
+// 云函数里绝不能再加 '*' 或任何值，否则响应头会变成 "https://xxx,*" 多个来源，
+// 浏览器判定 CORS 非法并拦截响应，前端 fetch 抛 "Failed to fetch"（表现为一直离线）。
+// 其余 CORS 头保留即可，网关会合并。
 const CORS = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, X-Family-Code',
   'Access-Control-Max-Age': '86400',
@@ -37,7 +41,12 @@ function fail(res, message, status = 400) {
 }
 async function readBody(req) {
   const chunks = [];
-  for await (const c of req) chunks.push(c);
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > 12 * 1024 * 1024) throw new Error('请求体过大');
+    chunks.push(c);
+  }
   const text = Buffer.concat(chunks).toString('utf8');
   try { return JSON.parse(text || '{}'); } catch { throw new Error('请求体不是合法 JSON'); }
 }
@@ -192,6 +201,24 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/pull' && req.method === 'GET') return await pull(url, res);
     if (url.pathname === '/api/push' && req.method === 'POST') return await push(req, res);
     if (url.pathname === '/api/export.csv' && req.method === 'GET') return await exportCsv(res);
+    if (url.pathname === '/api/speech-to-text' && req.method === 'POST') {
+      let body;
+      try { body = await readBody(req); } catch (e) { return fail(res, e.message); }
+      if (!body.audio) return fail(res, '缺少音频数据');
+      const text = await voice.speechToText({ audioBase64: body.audio, mime: body.mime });
+      return sendJson(res, { ok: true, text });
+    }
+    if (url.pathname === '/api/parse-text' && req.method === 'POST') {
+      let body;
+      try { body = await readBody(req); } catch (e) { return fail(res, e.message); }
+      if (!body.text) return fail(res, '缺少文字');
+      const out = await voice.parseText({
+        text: body.text,
+        expenseCats: body.expenseCats,
+        incomeCats: body.incomeCats,
+      });
+      return sendJson(res, out);
+    }
     return fail(res, '接口不存在', 404);
   } catch (e) {
     console.error('API error:', e);

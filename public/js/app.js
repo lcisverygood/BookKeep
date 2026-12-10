@@ -1,14 +1,24 @@
 import { store, appendEvent, reduceToTransactions } from './store.js';
 import { syncNow, syncState, isConfigured, checkConnection } from './api.js';
-import { checkUpdate } from './update.js';
+import { checkUpdate, getVersionInfo, checkUpdateWithResult, openDownload } from './update.js';
+import { canRecord, startRecord, stopRecord, parseToDraft, recordToDraft } from './voice.js';
 
-const EXPENSE_CATS = ['餐饮', '日用', '交通', '居住', '医疗', '教育', '娱乐', '人情', '服饰', '其他'];
+const EXPENSE_CATS = ['餐饮', '食材', '水果', '零食', '日用', '交通', '居住', '通信', '医疗', '教育', '娱乐', '人情', '服饰', '其他'];
 const INCOME_CATS = ['工资', '奖金', '理财', '兼职', '红包', '其他'];
 const PALETTE = ['#c2604f', '#d18a5b', '#c9a227', '#6f9b7f', '#3f6f5f', '#5b8a9c', '#7b6fa3', '#a86f8e', '#8b8f95', '#b0a99b'];
 const VIEW_TITLES = { home: '记一笔', records: '收支明细', stats: '统计报表', settings: '设置' };
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+// 只在安卓 APK 原生壳里显示语音按钮；网页版和电脑端不显示
+function isAndroidApp() {
+  if (window.Capacitor && typeof window.Capacitor.getPlatform === 'function') {
+    return window.Capacitor.getPlatform() === 'android';
+  }
+  // 兜底：Capacitor 全局对象尚未注入时用 UA 判断
+  return /Android/i.test(navigator.userAgent);
+}
 
 let view = 'home';
 let formKind = 'expense';
@@ -117,6 +127,176 @@ function renderHome() {
         </section>
       </div>
     </div>`;
+}
+
+/* ---------- 语音记账 ---------- */
+let voicePressTimer = null;
+let voiceRecording = false;
+
+function bindVoiceButton(btn) {
+  const press = async (e) => {
+    e.preventDefault();
+    if (voiceRecording) return;
+    try {
+      await startRecord();
+      voiceRecording = true;
+      btn.classList.add('recording');
+      btn.querySelector('.voice-label').textContent = '正在听…松手结束';
+      toast('开始录音，说完松手');
+    } catch (err) {
+      const msg = String(err && err.message || err);
+      if (/denied|permission|notallowed/i.test(msg)) {
+        toast('麦克风权限被拒绝，请在系统设置里允许后重试');
+      } else {
+        toast('无法使用麦克风：' + msg);
+      }
+    }
+  };
+  const release = async (e) => {
+    e.preventDefault();
+    if (!voiceRecording) return;
+    voiceRecording = false;
+    btn.classList.remove('recording');
+    btn.querySelector('.voice-label').textContent = '按住说话记账';
+    toast('识别中…');
+    try {
+      const draft = await recordToDraft({ expense: EXPENSE_CATS, income: INCOME_CATS });
+      showVoiceDraft(draft);
+    } catch (err) {
+      // 语音转文字没配好或服务失败 → 降级为手动输入一句话，解析逻辑照常
+      showVoiceFallback(err.message);
+    }
+  };
+  btn.addEventListener('pointerdown', press);
+  btn.addEventListener('pointerup', release);
+  btn.addEventListener('pointercancel', release);
+  btn.addEventListener('pointerleave', (e) => { if (voiceRecording) release(e); });
+}
+
+function closeVoiceModal() {
+  const el = $('#voiceModal');
+  if (el) el.remove();
+}
+
+function showVoiceModal(html) {
+  closeVoiceModal();
+  const overlay = document.createElement('div');
+  overlay.id = 'voiceModal';
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = html;
+  document.body.appendChild(overlay);
+  return overlay;
+}
+
+function draftForm(draft) {
+  const isIncome = draft.kind === 'income';
+  const cats = isIncome ? INCOME_CATS : EXPENSE_CATS;
+  const cat = cats.includes(draft.category) ? draft.category : cats[cats.length - 1];
+  return `
+    <div class="modal-card">
+      <div class="modal-title">确认这笔账</div>
+      <div class="modal-sub">${draft.source === 'ai' ? 'AI 已帮你识别，确认无误就保存' : '已从你的话里识别出以下信息'}</div>
+      <div class="voice-heard">“${esc(draft.raw || draft.note)}”</div>
+      <div class="kind-switch" style="margin-bottom:10px">
+        <button type="button" data-vkind="expense" class="${!isIncome ? 'active' : ''}">支出</button>
+        <button type="button" data-vkind="income" class="${isIncome ? 'active' : ''}">收入</button>
+      </div>
+      <div class="field-label">金额（元）</div>
+      <input id="vAmount" class="input" type="number" inputmode="decimal" min="0" step="0.01" value="${(draft.amountCents / 100).toFixed(2)}">
+      <div class="field-label">分类</div>
+      <div class="cat-grid" id="vCats">
+        ${cats.map((c) => `<button type="button" class="cat ${c === cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+      </div>
+      <div class="field-label">备注</div>
+      <input id="vNote" class="input" type="text" maxlength="60" value="${esc(draft.note)}">
+      <div class="form-row">
+        <div><div class="field-label">日期</div><input id="vDate" class="input" type="date" value="${esc(draft.occurredAt)}"></div>
+        <div><div class="field-label">记账人</div><select id="vMember" class="input">${memberList.map((m) => `<option value="${esc(m)}" ${m === (localStorage.getItem('ledger.member') || memberList[0]) ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="vCancel" class="ghost-btn">取消</button>
+        <button type="button" id="vSave" class="primary-btn">确认保存</button>
+      </div>
+    </div>`;
+}
+
+function showVoiceDraft(draft) {
+  if (!draft.amountCents) {
+    showVoiceFallback('没能听出金额，请手动输入');
+    return;
+  }
+  const overlay = showVoiceModal(draftForm(draft));
+  bindDraftForm(overlay, draft);
+}
+
+function showVoiceFallback(msg) {
+  const overlay = showVoiceModal(`
+    <div class="modal-card">
+      <div class="modal-title">说一下这笔账</div>
+      <div class="modal-sub">${esc(msg)}</div>
+      <div class="voice-heard">例如：买菜花了12元 / 今天下馆子200元 / 发工资8000</div>
+      <input id="vText" class="input" type="text" maxlength="80" placeholder="直接输入一句话">
+      <div class="modal-actions">
+        <button type="button" id="vCancel" class="ghost-btn">取消</button>
+        <button type="button" id="vParse" class="primary-btn">识别并继续</button>
+      </div>
+    </div>`);
+  overlay.querySelector('#vCancel').onclick = closeVoiceModal;
+  overlay.querySelector('#vParse').onclick = async () => {
+    const text = overlay.querySelector('#vText').value.trim();
+    if (!text) { toast('请先输入一句话'); return; }
+    const draft = await parseToDraft(text, { expense: EXPENSE_CATS, income: INCOME_CATS });
+    showVoiceDraft(draft);
+  };
+  overlay.querySelector('#vText').focus();
+}
+
+function bindDraftForm(overlay, draft) {
+  let kind = draft.kind;
+  let cat = draft.category;
+  overlay.querySelector('#vCancel').onclick = closeVoiceModal;
+
+  overlay.querySelectorAll('[data-vkind]').forEach((b) => {
+    b.onclick = () => {
+      kind = b.dataset.vkind;
+      const cats = kind === 'income' ? INCOME_CATS : EXPENSE_CATS;
+      cat = cats[cats.length - 1];
+      const grid = overlay.querySelector('#vCats');
+      grid.innerHTML = cats.map((c) => `<button type="button" class="cat ${c === cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('');
+      overlay.querySelectorAll('[data-vkind]').forEach((x) => x.classList.toggle('active', x === b));
+      bindCatButtons();
+    };
+  });
+  function bindCatButtons() {
+    overlay.querySelectorAll('#vCats .cat').forEach((b) => {
+      b.onclick = () => { cat = b.dataset.cat; overlay.querySelectorAll('#vCats .cat').forEach((x) => x.classList.toggle('active', x === b)); };
+    });
+  }
+  bindCatButtons();
+
+  overlay.querySelector('#vSave').onclick = async () => {
+    const amount = Number(overlay.querySelector('#vAmount').value);
+    if (!amount || amount <= 0) { toast('金额不对'); return; }
+    const member = overlay.querySelector('#vMember').value;
+    localStorage.setItem('ledger.member', member);
+    await appendEvent({
+      kind,
+      amount,
+      category: cat,
+      note: overlay.querySelector('#vNote').value.trim(),
+      occurredAt: overlay.querySelector('#vDate').value || todayStr(),
+      memberId: member,
+    });
+    closeVoiceModal();
+    toast('已保存这笔账');
+    await loadData();
+    render();
+    if (isConfigured()) {
+      const r = await syncNow();
+      updateSyncChip(r);
+      if (r.state === 'ok') { toast('已保存并同步'); await loadData(); render(); }
+    }
+  };
 }
 
 function bindHome() {
@@ -378,6 +558,19 @@ function renderSettings() {
         <button id="exportJson" class="ghost-btn">导出完整事件 JSON</button>
         <button id="clearLocal" class="danger-btn">清空本机数据</button>
       </div>
+    </section>
+
+    <section class="card settings-group">
+      <h2 class="card-title">版本信息</h2>
+      <div class="info-box" id="versionBox">
+        <div>当前版本：<b id="verCurrent">${esc(getVersionInfo().current)}</b></div>
+        <div class="tiny" id="verPlatform">${esc(getVersionInfo().label)}</div>
+        <div class="tiny" id="verResult" style="margin-top:6px">点击“检查更新”查看是否有新版本。</div>
+      </div>
+      <div class="settings-actions">
+        <button id="checkUpdateBtn" class="ghost-btn">检查更新</button>
+        <button id="verDownload" class="primary-btn" style="display:none;width:auto;margin:0;padding:10px 20px">立即下载</button>
+      </div>
     </section>`;
 }
 
@@ -420,6 +613,28 @@ function bindSettings() {
     await loadData();
     render();
   };
+
+  $('#checkUpdateBtn').onclick = async () => {
+    const btn = $('#checkUpdateBtn');
+    const result = $('#verResult');
+    const dl = $('#verDownload');
+    btn.disabled = true;
+    result.textContent = '正在检查…';
+    dl.style.display = 'none';
+    const info = await checkUpdateWithResult();
+    btn.disabled = false;
+    $('#verCurrent').textContent = info.current || getVersionInfo().current;
+    result.textContent = info.message;
+    if (info.ok && info.hasUpdate && info.downloadUrl) {
+      dl.style.display = 'inline-block';
+      dl.onclick = () => openDownload(info.downloadUrl);
+      toast('发现新版本');
+    } else if (!info.ok) {
+      toast('检查失败，请检查网络');
+    } else {
+      toast('已是最新版本');
+    }
+  };
 }
 
 /* ---------- 框架 ---------- */
@@ -431,6 +646,10 @@ function render() {
   else if (view === 'records') bindRecords();
   else if (view === 'stats') bindStats();
   else if (view === 'settings') bindSettings();
+
+  // 底部语音条：只在安卓 App 的“记一笔”页显示
+  const dock = $('#voiceDock');
+  if (dock) dock.classList.toggle('show', view === 'home' && isAndroidApp() && canRecord());
 }
 
 async function refreshFromCloud() {
@@ -448,6 +667,9 @@ async function init() {
   $$('.nav-item, .tab').forEach((b) => {
     b.onclick = () => { view = b.dataset.view; render(); };
   });
+
+  const dock = $('#voiceDock');
+  if (dock && isAndroidApp() && canRecord()) bindVoiceButton(dock);
 
   const topSel = $('#memberSelect');
   const currentMember = localStorage.getItem('ledger.member') || memberList[0];

@@ -1,6 +1,12 @@
 /** 自动更新检查：网页版不弹窗；安卓/Windows 原生壳按“已安装壳版本”检查。
  * 原生壳加载线上站点，所以不能再用本地 version.json 对比；
  * 改为在 localStorage 中记录当前已安装的原生壳版本。
+ *
+ * 对外提供：
+ *  - checkUpdate()            启动时自动检查（有更新才延迟弹窗）
+ *  - getVersionInfo()         同步读取“当前版本”（供设置页展示）
+ *  - checkUpdateWithResult()  手动检查，返回结构化结果（供设置页按钮）
+ *  - openDownload(url)        打开下载地址
  */
 const ONLINE_VERSION_URL = 'https://uninterested-quail-d3c464e91c55c-1333907607.tcloudbaseapp.com/version.json';
 
@@ -19,6 +25,84 @@ function compareVersion(a, b) {
 
 function esc(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function detectPlatform() {
+  const ua = navigator.userAgent;
+  if (/Android/i.test(ua)) {
+    return {
+      id: 'android', label: '安卓手机 App', storageKey: APK_VERSION_KEY,
+      versionField: 'androidVersion', urlField: 'androidUrl'
+    };
+  }
+  if (/Windows/i.test(ua)) {
+    return {
+      id: 'windows', label: 'Windows 电脑版', storageKey: WINDOWS_VERSION_KEY,
+      versionField: 'windowsVersion', urlField: 'windowsUrl'
+    };
+  }
+  return null;
+}
+
+function readInstalled(platform) {
+  return localStorage.getItem(platform.storageKey) || '';
+}
+
+async function fetchRemoteVersion() {
+  const res = await fetch(ONLINE_VERSION_URL + '?t=' + Date.now(), { cache: 'no-store' });
+  if (!res.ok) throw new Error('无法连接版本服务器');
+  const data = await res.json();
+  if (!data || typeof data !== 'object') throw new Error('版本信息格式错误');
+  return data;
+}
+
+/** 同步读取当前版本信息（设置页初始展示，不联网） */
+export function getVersionInfo() {
+  const p = detectPlatform();
+  if (!p) return { platform: 'web', label: '网页版', current: '网页版（自动更新）' };
+  return { platform: p.id, label: p.label, current: readInstalled(p) || '未记录' };
+}
+
+/** 手动检查更新：始终返回结构化结果，不自动弹窗 */
+export async function checkUpdateWithResult() {
+  const p = detectPlatform();
+  if (!p) {
+    return {
+      ok: true, platform: 'web', hasUpdate: false,
+      current: '网页版', remote: '',
+      message: '当前是网页版，每次打开都会自动加载最新版本，无需安装。'
+    };
+  }
+  try {
+    const data = await fetchRemoteVersion();
+    const remote = String(data[p.versionField] || data.version || '').trim();
+    if (!remote) throw new Error('线上版本信息不完整');
+
+    let local = readInstalled(p);
+    if (!local) {
+      localStorage.setItem(p.storageKey, remote);
+      return {
+        ok: true, hasUpdate: false, current: remote, remote,
+        note: data.note || '',
+        message: '已记录当前版本 ' + remote + '，暂时没有新版本。'
+      };
+    }
+    const hasUpdate = compareVersion(remote, local) > 0;
+    return {
+      ok: true, hasUpdate, current: local, remote,
+      note: data.note || '',
+      downloadUrl: hasUpdate ? (data[p.urlField] || '') : '',
+      message: hasUpdate ? ('发现新版本 ' + remote) : ('已是最新版本 ' + local)
+    };
+  } catch (e) {
+    return { ok: false, hasUpdate: false, message: '检查失败：' + (e && e.message ? e.message : '网络错误') };
+  }
+}
+
+export function openDownload(url) {
+  if (!url) return false;
+  window.open(url, '_blank');
+  return true;
 }
 
 function showUpdateDialog(info) {
@@ -42,58 +126,23 @@ function showUpdateDialog(info) {
   overlay.querySelector('#update-now').onclick = () => {
     if (info.storageKey && info.remote) localStorage.setItem(info.storageKey, info.remote);
     overlay.remove();
-    const url = info.downloadUrl || ONLINE_VERSION_URL;
-    window.open(url, '_blank');
+    openDownload(info.downloadUrl || ONLINE_VERSION_URL);
   };
 }
 
-function detectPlatform() {
-  const ua = navigator.userAgent;
-  if (/Android/i.test(ua)) {
-    return {
-      storageKey: APK_VERSION_KEY,
-      versionField: 'androidVersion',
-      urlField: 'androidUrl'
-    };
-  }
-  if (/Windows/i.test(ua)) {
-    return {
-      storageKey: WINDOWS_VERSION_KEY,
-      versionField: 'windowsVersion',
-      urlField: 'windowsUrl'
-    };
-  }
-  return null;
-}
-
+/** 启动时自动检查：有更新才延迟弹窗，失败静默 */
 export async function checkUpdate() {
   try {
-    const platform = detectPlatform();
-    if (!platform) return;
-
-    const remoteRes = await fetch(ONLINE_VERSION_URL + '?t=' + Date.now(), { cache: 'no-store' });
-    if (!remoteRes.ok) return;
-    const remote = await remoteRes.json();
-
-    const remoteVersion = remote[platform.versionField] || remote.version;
-    if (!remoteVersion) return;
-
-    const installed = localStorage.getItem(platform.storageKey);
-    if (!installed) {
-      localStorage.setItem(platform.storageKey, remoteVersion);
-      return;
-    }
-
-    if (compareVersion(remoteVersion, installed) > 0) {
-      setTimeout(() => showUpdateDialog({
-        local: installed,
-        remote: remoteVersion,
-        note: remote.note || '',
-        downloadUrl: remote[platform.urlField] || '',
-        storageKey: platform.storageKey
-      }), 1200);
-    }
+    const r = await checkUpdateWithResult();
+    if (!r.ok || !r.hasUpdate) return;
+    setTimeout(() => showUpdateDialog({
+      local: r.current,
+      remote: r.remote,
+      note: r.note,
+      downloadUrl: r.downloadUrl,
+      storageKey: r.platform === 'android' ? APK_VERSION_KEY : WINDOWS_VERSION_KEY
+    }), 1200);
   } catch (e) {
-    // 更新检查失败不影响正常使用，静默即可
+    // 更新检查失败不影响正常使用
   }
 }

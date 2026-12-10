@@ -1,8 +1,8 @@
 {
-  "version": "1.0.0",
-  "androidVersion": "1.0.0",
+  "version": "1.2.0",
+  "androidVersion": "1.2.0",
   "windowsVersion": "1.0.0",
-  "note": "首个版本：手机记账、电脑看报表，多端自动同步。",
+  "note": "语音记账已打通：按住说话自动转文字并识别金额/分类；优化麦克风权限、底部语音按钮、顶部状态栏避让；设置页可查看版本并检查更新。",
   "androidUrl": "https://uninterested-quail-d3c464e91c55c-1333907607.tcloudbaseapp.com/downloads/家庭账本.apk",
   "windowsUrl": "https://uninterested-quail-d3c464e91c55c-1333907607.tcloudbaseapp.com/downloads/家庭账本安装包.exe"
 }

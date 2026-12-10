@@ -10,5 +10,9 @@
     "url": "https://uninterested-quail-d3c464e91c55c-1333907607.tcloudbaseapp.com/",
     "androidScheme": "https"
   },
-  "plugins": {}
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css"
+    }
+  }
 }
